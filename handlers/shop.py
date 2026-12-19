@@ -12,7 +12,7 @@ from database import get_user
 from keyboards import main_menu
 from filters import check_text, REJECT_TEXT
 from image_check import check_photo
-from shop_db import save_shop, get_shop_by_owner, get_shop_by_id
+from shop_db import save_shop, get_shop_by_owner, get_shop_by_id, delete_shop
 from handlers.search import fetch_ads, send_ads, more_button, PAGE
 
 router = Router()
@@ -112,6 +112,16 @@ async def show_shop(message: types.Message, shop_id: int):
     await send_shop_ads(message, shop, 0)
 
 
+def owner_kb(link, shop):
+    share = f"https://t.me/share/url?url={quote(link)}&text={quote(shop['name'])}"
+    b = InlineKeyboardBuilder()
+    b.button(text="📤 Ulashish", url=share)
+    b.button(text="✏️ Tahrirlash", callback_data="shop_edit")
+    b.button(text="🗑 Do'konni o'chirish", callback_data="shop_del")
+    b.adjust(1)
+    return b.as_markup()
+
+
 async def send_owner_view(message: types.Message, shop):
     link = await make_link(message.bot, shop["id"])
     text = (
@@ -121,12 +131,7 @@ async def send_owner_view(message: types.Message, shop):
         + "Shu havolani Instagram, Telegram kanal yoki do'kon peshtaxtasiga qo'ying. "
         + "Mijoz bossa, do'koningiz va e'lonlaringiz ochiladi."
     )
-    share = f"https://t.me/share/url?url={quote(link)}&text={quote(shop['name'])}"
-    b = InlineKeyboardBuilder()
-    b.button(text="📤 Ulashish", url=share)
-    b.button(text="✏️ Tahrirlash", callback_data="shop_edit")
-    b.adjust(1)
-    await send_card(message, shop, text, b.as_markup())
+    await send_card(message, shop, text, owner_kb(link, shop))
 
 
 async def ask_name(message: types.Message, state: FSMContext, intro: str):
@@ -182,6 +187,46 @@ async def shop_more(call: types.CallbackQuery):
     except Exception:
         pass
     await send_shop_ads(call.message, shop, offset)
+
+
+# Do'konni o'chirish: avval tasdiq so'raladi
+@router.callback_query(F.data == "shop_del")
+async def shop_del_ask(call: types.CallbackQuery):
+    await call.answer()
+    b = InlineKeyboardBuilder()
+    b.button(text="✅ Ha, o'chirish", callback_data="shop_del_yes")
+    b.button(text="↩️ Yo'q, qoldirish", callback_data="shop_del_no")
+    b.adjust(1)
+    await call.message.answer(
+        "🗑 Do'konni o'chirasizmi?\n\n"
+        "Do'kon sahifasi va havolasi o'chadi. E'lonlaringiz saqlanib qoladi.",
+        reply_markup=b.as_markup(),
+    )
+
+
+@router.callback_query(F.data == "shop_del_yes")
+async def shop_del_yes(call: types.CallbackQuery, state: FSMContext):
+    await state.clear()
+    ok = delete_shop(call.from_user.id)
+    try:
+        await call.message.delete()
+    except Exception:
+        pass
+    await call.answer("O'chirildi" if ok else "Do'kon topilmadi")
+    if ok:
+        await call.message.answer(
+            "🗑 Do'kon o'chirildi. Xohlasangiz, «🏪 Mening do'konim» orqali yangisini ochishingiz mumkin.",
+            reply_markup=main_menu(call.from_user.id),
+        )
+
+
+@router.callback_query(F.data == "shop_del_no")
+async def shop_del_no(call: types.CallbackQuery):
+    try:
+        await call.message.delete()
+    except Exception:
+        pass
+    await call.answer("Do'kon qoldirildi")
 
 
 @router.message(StateFilter(ShopState), F.text == CANCEL_TEXT)
@@ -273,4 +318,3 @@ async def got_photo(message: types.Message, state: FSMContext):
 @router.message(StateFilter(ShopState))
 async def shop_wrong_input(message: types.Message):
     await message.answer("Iltimos, so'ralgan ma'lumotni yuboring (rasm bosqichida rasm yoki «O'tkazib yuborish»).")
-

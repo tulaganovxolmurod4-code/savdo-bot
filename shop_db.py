@@ -17,30 +17,33 @@ def init_shops():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
+        cur.execute("ALTER TABLE shops ADD COLUMN IF NOT EXISTS photo_id TEXT;")
         conn.commit()
     finally:
         cur.close()
         conn.close()
 
 
-_KEYS = ["id", "owner_id", "name", "description", "address", "verified"]
-_SELECT = "SELECT s.id, s.owner_id, s.name, s.description, s.address, s.verified FROM shops s"
+_KEYS = ["id", "owner_id", "name", "description", "address", "verified", "photo_id"]
+_SELECT = ("SELECT s.id, s.owner_id, s.name, s.description, s.address, s.verified, s.photo_id "
+           "FROM shops s")
 
 
-def save_shop(owner_id, name, description, address):
+def save_shop(owner_id, name, description, address, photo_id=None):
     """Do'kon ochadi. Egasining do'koni bor bo'lsa, ma'lumotlarini yangilaydi."""
     conn = get_connection()
     cur = conn.cursor()
     try:
         cur.execute(
-            """INSERT INTO shops (owner_id, name, description, address)
-               VALUES (%s, %s, %s, %s)
+            """INSERT INTO shops (owner_id, name, description, address, photo_id)
+               VALUES (%s, %s, %s, %s, %s)
                ON CONFLICT (owner_id) DO UPDATE SET
                  name = EXCLUDED.name,
                  description = EXCLUDED.description,
-                 address = EXCLUDED.address
+                 address = EXCLUDED.address,
+                 photo_id = EXCLUDED.photo_id
                RETURNING id;""",
-            (owner_id, name, description, address),
+            (owner_id, name, description, address, photo_id),
         )
         shop_id = cur.fetchone()[0]
         conn.commit()
@@ -80,3 +83,23 @@ def get_shop_by_id(shop_id):
     finally:
         cur.close()
         conn.close()
+
+
+def get_shops_by_owners(owner_ids):
+    """E'lonlar ro'yxati uchun: {egasi_id: {id, name, verified}} (bitta so'rov bilan)."""
+    ids = list({int(i) for i in owner_ids})
+    if not ids:
+        return {}
+    conn = get_connection()
+    conn.set_autocommit(True)
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT owner_id, id, name, verified FROM shops WHERE owner_id = ANY(%s);",
+            (ids,),
+        )
+        return {r[0]: {"id": r[1], "name": r[2], "verified": r[3]} for r in cur.fetchall()}
+    finally:
+        cur.close()
+        conn.close()
+

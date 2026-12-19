@@ -6,6 +6,7 @@ from aiogram.utils.keyboard import ReplyKeyboardBuilder, InlineKeyboardBuilder
 from database import get_connection
 from keyboards import main_menu
 from categories import CATEGORIES, CAT_NAMES
+from shop_db import get_shops_by_owners
 
 router = Router()
 
@@ -38,12 +39,17 @@ def ad_text(title, description, price, address, lat, lon, sub, is_top=False):
     return text
 
 
-async def send_ads(message: types.Message, ads):
+async def send_ads(message: types.Message, ads, show_shop=True):
+    shops = get_shops_by_owners([a[5] for a in ads]) if show_shop else {}
     for ad_id, title, description, price, photo_id, user_id, address, lat, lon, sub, is_top in ads:
         text = ad_text(title, description, price, address, lat, lon, sub, is_top)
 
         builder = InlineKeyboardBuilder()
         builder.button(text="📞 Sotuvchi bilan bog'lanish", callback_data=f"contact_{user_id}")
+        shop = shops.get(user_id)
+        if shop:
+            label = f"🏪 {shop['name']}" + (" ✅" if shop["verified"] else "")
+            builder.button(text=label[:60], callback_data=f"shopv:{shop['id']}")
         builder.button(text="🚩 Shikoyat", callback_data=f"rep:{ad_id}")
         builder.adjust(1)
 

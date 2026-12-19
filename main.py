@@ -10,7 +10,7 @@ from config import BOT_TOKEN
 from database import init_db, release_expired_bans, measure_latency
 from shop_db import init_shops
 from admins import load_helpers
-from handlers import start, shop, add_ad, search, admin, complaints, top
+from handlers import start, shop, ai_ad, add_ad, search, admin, complaints, top
 from image_check import enabled as image_check_enabled
 from middleware import AccessMiddleware
 
@@ -75,6 +75,7 @@ async def main():
 
     dp.include_router(start.router)
     dp.include_router(shop.router)
+    dp.include_router(ai_ad.router)
     dp.include_router(admin.router)
     dp.include_router(add_ad.router)
     dp.include_router(top.router)

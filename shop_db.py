@@ -103,3 +103,16 @@ def get_shops_by_owners(owner_ids):
         cur.close()
         conn.close()
 
+
+def delete_shop(owner_id):
+    """Egasining do'konini o'chiradi. E'lonlariga tegmaydi. O'chgan bo'lsa True."""
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("DELETE FROM shops WHERE owner_id = %s;", (owner_id,))
+        n = cur.rowcount
+        conn.commit()
+        return n > 0
+    finally:
+        cur.close()
+        conn.close()

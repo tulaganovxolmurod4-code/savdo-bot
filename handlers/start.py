@@ -1,12 +1,13 @@
 import html
 import logging
 from aiogram import Router, types, F
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.utils.keyboard import ReplyKeyboardBuilder
 from database import get_connection, get_user
 from keyboards import main_menu
+from handlers.shop import show_shop
 
 router = Router()
 
@@ -32,10 +33,19 @@ def phone_kb():
 
 
 @router.message(Command("start"))
-async def cmd_start(message: types.Message, state: FSMContext):
+async def cmd_start(message: types.Message, state: FSMContext, command: CommandObject):
     await state.clear()
+    # Do'kon havolasi: t.me/bot?start=shop_123
+    shop_id = None
+    arg = (command.args or "").strip()
+    if arg.startswith("shop_") and arg[5:].isdigit():
+        shop_id = int(arg[5:])
+
     user = get_user(message.from_user.id)
     if user and user["is_registered"]:
+        if shop_id:
+            await show_shop(message, shop_id)
+            return
         await message.answer(
             f"Assalomu alaykum, <b>{html.escape(user['full_name'] or '')}</b>!\n\n"
             "Bu yerda siz kerakli mahsulot va xizmatlarni topishingiz yoki "
@@ -45,6 +55,9 @@ async def cmd_start(message: types.Message, state: FSMContext):
             parse_mode="HTML",
         )
         return
+    if shop_id:
+        # Ro'yxatdan o'tgach, shu do'konni ko'rsatamiz
+        await state.update_data(pending_shop=shop_id)
     await message.answer(
         "Assalomu alaykum! Botdan foydalanish uchun avval ro'yxatdan o'tamiz.\n\n"
         "📍 Joylashuvingizni yuborasizmi?",
@@ -115,6 +128,7 @@ async def got_name(message: types.Message, state: FSMContext):
         logging.exception("Ro'yxatdan o'tkazishda xatolik")
         await message.answer(f"❌ Xatolik: {str(e)[:150]}")
         return
+    pending_shop = data.get("pending_shop")
     await state.clear()
     await message.answer(
         f"✅ Rahmat, <b>{html.escape(name)}</b>! Ro'yxatdan o'tdingiz.\n"
@@ -122,3 +136,5 @@ async def got_name(message: types.Message, state: FSMContext):
         reply_markup=main_menu(message.from_user.id),
         parse_mode="HTML",
     )
+    if pending_shop:
+        await show_shop(message, pending_shop)

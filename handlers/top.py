@@ -1,6 +1,7 @@
 import asyncio
 import html
 import logging
+import time
 
 from aiogram import Router, types, F
 from aiogram.fsm.context import FSMContext
@@ -11,6 +12,12 @@ from admins import notify_ids
 from categories import CAT_NAMES
 from database import get_connection
 from keyboards import main_menu
+from ledger_db import (
+    count_requests_24h, approved_count, find_duplicate, save_ai_result,
+    mark_ai_rejected, get_setting,
+)
+from receipt_ai import check_receipt, decide, report_text
+from top_core import approve_request
 from settings import ADMIN_CONTACT, TOP_CARD_HOLDER, TOP_CARD_NUMBER, TOP_PACKAGES, money
 
 router = Router()
@@ -21,6 +28,7 @@ TOP_CANCEL = "🔙 TOP'ni bekor qilish"
 MENU_TEXTS = {
     "🔍 E'lon qidirish", "➕ E'lon berish", "👤 Mening e'lonlarim", "🛠 Admin panel",
     "🔎 So'z bilan qidirish", "🔙 Asosiy menyu",
+    "🤖 AI bilan e'lon", "🏪 Mening do'konim",
 } | set(CAT_NAMES)
 
 
@@ -149,7 +157,7 @@ async def top_package(cb: types.CallbackQuery, state: FSMContext):
         card = f"💳 Karta raqami uchun {html.escape(contact)} bilan bog'laning."
 
     await state.set_state(TopState.receipt)
-    await state.update_data(ad_id=ad_id, days=days)
+    await state.update_data(ad_id=ad_id, days=days, shown_at=time.time())
     await cb.message.answer(
         f"💰 To'lov: <b>{money(price)} so'm</b> ({days} kun TOP)\n"
         f"{card}\n\n"
@@ -168,14 +176,109 @@ async def top_cancel(message: types.Message, state: FSMContext):
     await message.answer("TOP bekor qilindi.", reply_markup=main_menu(message.from_user.id))
 
 
+MAX_RECEIPTS_PER_DAY = 6
+
+
+async def notify_admins(bot, photo_id, text, report=None, kb=None):
+    """Chekni (rasm bilan) barcha adminlarga yuboradi. Matn uzun bo'lsa, hisobot alohida ketadi."""
+    full = text + ("\n\n" + report if report else "")
+    for admin_id in notify_ids():
+        try:
+            if len(full) <= 1000:
+                await bot.send_photo(admin_id, photo_id, caption=full, parse_mode="HTML", reply_markup=kb)
+            else:
+                await bot.send_photo(admin_id, photo_id, caption=text, parse_mode="HTML")
+                await bot.send_message(admin_id, report or "", parse_mode="HTML", reply_markup=kb)
+        except Exception:
+            logging.warning("Adminga chek yetmadi: %s", admin_id)
+
+
+def override_kb(req_id):
+    b = InlineKeyboardBuilder()
+    b.button(text="✅ Baribir tasdiqlash", callback_data=f"adm:topok:{req_id}")
+    return b.as_markup()
+
+
+async def review_receipt(bot, req, user_id, days, price, receipt_id, shown_at):
+    """AI chekni tekshiradi va qarorga qarab: rad etadi, avtomatik tasdiqlaydi yoki adminga yuboradi."""
+    req_id = req["id"]
+    base = request_text(req["title"], req["user_name"], user_id, days, price, req["created"])
+    to_admin_plain = base  # AI ishlamasa, eski usul: admin qo'lda tekshiradi
+
+    try:
+        result = await check_receipt(bot, receipt_id, price, shown_at)
+    except Exception:
+        logging.exception("Chekni AI bilan tekshirishda xatolik")
+        result = None
+
+    if not result or result.get("status") != "ok":
+        await notify_admins(
+            bot, receipt_id, to_admin_plain,
+            "🤖 AI hozir tekshira olmadi, chekni o'zingiz tekshiring.", request_kb(req_id),
+        )
+        await bot.send_message(user_id, "⏳ Chek adminga yuborildi. Natija shu yerga keladi.")
+        return
+
+    ex = result["ex"]
+    dup = await asyncio.to_thread(find_duplicate, req_id, ex["receipt_no"], result["hash"], ex["amount"], ex["datetime"])
+    history = await asyncio.to_thread(approved_count, user_id)
+    auto_on = (await asyncio.to_thread(get_setting, "auto_approve", "0")) == "1"
+    decision = decide(result, price, shown_at, dup, history, auto_on)
+    report = report_text(result, decision)
+
+    await asyncio.to_thread(
+        save_ai_result, req_id, decision["verdict"], "; ".join(decision["reasons"]),
+        result["fx"]["tamper"], ex["receipt_no"], result["hash"], ex["amount"], ex["datetime"],
+    )
+
+    contact = f"\nSavol bo'lsa: {ADMIN_CONTACT}" if ADMIN_CONTACT else ""
+
+    if decision["verdict"] == "reject":
+        done = await asyncio.to_thread(mark_ai_rejected, req_id)
+        if done:
+            await bot.send_message(
+                user_id,
+                f"❌ Chek tasdiqlanmadi: {decision['user_text']}.\n"
+                "To'g'ri chekni qayta yuborishingiz mumkin." + contact,
+            )
+            await notify_admins(bot, receipt_id, base, report, override_kb(req_id))
+        return
+
+    if decision["verdict"] == "auto":
+        r = await asyncio.to_thread(approve_request, req_id, 0)
+        if r["status"] == "ok":
+            await bot.send_message(
+                user_id,
+                f"🔥 E'loningiz TOP bo'ldi!\n{r['until']:%d.%m.%Y} gacha qidiruvda birinchi bo'lib chiqadi.",
+            )
+        elif r["status"] == "no_ad":
+            await bot.send_message(user_id, "⚠️ To'lovingiz qabul qilindi, lekin e'loningiz topilmadi." + contact)
+        await notify_admins(bot, receipt_id, base, report)
+        return
+
+    await notify_admins(bot, receipt_id, base, report, request_kb(req_id))
+    await bot.send_message(user_id, "⏳ Chek adminga yuborildi. Natija shu yerga keladi.")
+
+
 @router.message(TopState.receipt, F.photo)
 async def receipt_photo(message: types.Message, state: FSMContext):
     data = await state.get_data()
     ad_id, days = data.get("ad_id"), data.get("days")
+    shown_at = data.get("shown_at")
     price = TOP_PACKAGES.get(days)
     if not ad_id or price is None:
         await state.clear()
         await message.answer("❌ Seans eskirgan. Qaytadan urinib ko'ring.", reply_markup=main_menu(message.from_user.id))
+        return
+
+    tries = await asyncio.to_thread(count_requests_24h, message.from_user.id)
+    if tries >= MAX_RECEIPTS_PER_DAY:
+        await state.clear()
+        await message.answer(
+            "❌ Bugun juda ko'p chek yuborildi. Ertaga urinib ko'ring"
+            + (f" yoki {ADMIN_CONTACT} bilan bog'laning." if ADMIN_CONTACT else "."),
+            reply_markup=main_menu(message.from_user.id),
+        )
         return
 
     receipt_id = message.photo[-1].file_id
@@ -200,18 +303,18 @@ async def receipt_photo(message: types.Message, state: FSMContext):
 
     await state.clear()
     await message.answer(
-        "✅ Chek qabul qilindi. Admin tekshirib, natijani shu yerga yuboradi.",
+        "✅ Chek qabul qilindi. 🤖 AI tekshirmoqda, bir oz kuting...",
         reply_markup=main_menu(message.from_user.id),
     )
-
-    text = request_text(r["title"], r["user_name"], message.from_user.id, days, price, r["created"])
-    for admin_id in notify_ids():
-        try:
-            await message.bot.send_photo(
-                admin_id, receipt_id, caption=text, parse_mode="HTML", reply_markup=request_kb(r["id"])
-            )
-        except Exception:
-            logging.warning("Adminga chek yetmadi: %s", admin_id)
+    try:
+        await review_receipt(message.bot, r, message.from_user.id, days, price, receipt_id, shown_at)
+    except Exception:
+        logging.exception("Chek tekshiruvi yakunlanmadi")
+        await notify_admins(
+            message.bot, receipt_id,
+            request_text(r["title"], r["user_name"], message.from_user.id, days, price, r["created"]),
+            "🤖 Tekshiruvda xatolik bo'ldi, chekni o'zingiz tekshiring.", request_kb(r["id"]),
+        )
 
 
 @router.message(TopState.receipt)

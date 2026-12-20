@@ -12,6 +12,7 @@ from keyboards import main_menu
 from middleware import forget_user
 from settings import HELPERS_SEE_PRIVATE, ADMIN_CONTACT, money
 from handlers.top import request_text, request_kb
+from top_core import approve_request
 
 
 class IsAdmin(BaseFilter):
@@ -131,6 +132,7 @@ def panel_kb(viewer_id):
     if is_super(viewer_id):
         b.button(text="📍 Joylashuvlar", callback_data="adm:locs:0")
         b.button(text="👮 Adminlar", callback_data="adm:admins")
+        b.button(text="💰 Hisob", callback_data="mny:home")
     b.button(text="🔄 Yangilash", callback_data="adm:home")
     b.adjust(2)
     return b.as_markup()
@@ -558,22 +560,13 @@ async def top_request_open(cb: types.CallbackQuery):
 @router.callback_query(F.data.startswith("adm:topok:"))
 async def top_approve(cb: types.CallbackQuery):
     req_id = int(cb.data.split(":")[2])
-    row = q(
-        "UPDATE top_requests SET status = 'approved', decided_by = %s, decided_at = NOW() "
-        "WHERE id = %s AND status = 'pending' RETURNING ad_id, user_id, days;",
-        (cb.from_user.id, req_id), "one",
-    )
-    if not row:
+    r = await asyncio.to_thread(approve_request, req_id, cb.from_user.id)
+    if r["status"] == "done":
         await cb.answer("Bu chek allaqachon ko'rib chiqilgan", show_alert=True)
         await replace_notice(cb, "ℹ️ Bu chek allaqachon ko'rib chiqilgan.")
         return
-    ad_id, user_id, days = row
-    ad = q(
-        "UPDATE ads SET top_until = GREATEST(COALESCE(top_until, NOW()::timestamp), NOW()::timestamp) "
-        "+ make_interval(days => %s) WHERE id = %s RETURNING top_until;",
-        (days, ad_id), "one",
-    )
-    if not ad:
+    user_id = r["user_id"]
+    if r["status"] == "no_ad":
         await replace_notice(cb, "⚠️ Chek tasdiqlandi, lekin e'lon topilmadi (o'chirilgan). Foydalanuvchi bilan bog'laning.")
         try:
             await cb.bot.send_message(
@@ -585,8 +578,8 @@ async def top_approve(cb: types.CallbackQuery):
             pass
         await cb.answer("E'lon topilmadi", show_alert=True)
         return
-    until = ad[0]
-    await replace_notice(cb, f"✅ Tasdiqlandi ({cb.from_user.full_name}). TOP {until:%d.%m.%Y} gacha.")
+    until = r["until"]
+    await replace_notice(cb, f"✅ Tasdiqlandi ({cb.from_user.full_name}). TOP {until:%d.%m.%Y} gacha. 💰 +{money(r['price'])} hisobga yozildi.")
     try:
         await cb.bot.send_message(
             user_id,

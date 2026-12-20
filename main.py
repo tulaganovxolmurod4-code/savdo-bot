@@ -9,8 +9,9 @@ from aiogram import Bot, Dispatcher
 from config import BOT_TOKEN
 from database import init_db, release_expired_bans, measure_latency
 from shop_db import init_shops
+from ledger_db import init_ledger
 from admins import load_helpers
-from handlers import start, shop, ai_ad, add_ad, search, admin, complaints, top
+from handlers import start, shop, ai_ad, add_ad, search, admin, admin_money, complaints, top
 from image_check import enabled as image_check_enabled
 from middleware import AccessMiddleware
 
@@ -53,6 +54,7 @@ async def main():
     try:
         init_db()
         init_shops()
+        init_ledger()
         load_helpers()
         logging.info("Ma'lumotlar bazasi muvaffaqiyatli ulandi va sozlandi.")
         try:
@@ -77,6 +79,7 @@ async def main():
     dp.include_router(shop.router)
     dp.include_router(ai_ad.router)
     dp.include_router(admin.router)
+    dp.include_router(admin_money.router)
     dp.include_router(add_ad.router)
     dp.include_router(top.router)
     dp.include_router(complaints.router)

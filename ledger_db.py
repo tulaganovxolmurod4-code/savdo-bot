@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta
 
 from database import get_connection
@@ -38,6 +39,7 @@ def init_ledger():
                 conn.commit()
             except Exception:
                 conn.rollback()
+                logging.exception("init_ledger: so'rov bajarilmadi: %s", sql[:80])
     finally:
         cur.close()
         conn.close()

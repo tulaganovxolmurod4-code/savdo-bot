@@ -5,14 +5,16 @@ import os
 import http.server
 import socketserver
 import threading
+import time
 from aiogram import Bot, Dispatcher
+from aiogram.types import ErrorEvent
 from config import BOT_TOKEN
 from database import init_db, release_expired_bans, measure_latency
 from shop_db import init_shops
 from ledger_db import init_ledger
 from tools_db import init_tools
 from maintenance import MaintenanceMiddleware
-from admins import load_helpers
+from admins import load_helpers, ADMIN_ID
 from handlers import start, shop, ai_ad, add_ad, search, admin, admin_money, admin_tools, complaints, top
 from image_check import enabled as image_check_enabled
 from middleware import AccessMiddleware
@@ -75,6 +77,25 @@ async def main():
     bot = Bot(token=BOT_TOKEN)
     dp = Dispatcher()
 
+    last_error = {"t": 0.0}
+
+    async def on_error(event: ErrorEvent):
+        """Har qanday xatoni logga yozadi va bosh adminga qisqacha yuboradi (20 soniyada bir marta)."""
+        logging.error("Bot xatoligi", exc_info=event.exception)
+        now = time.monotonic()
+        if ADMIN_ID and now - last_error["t"] > 20:
+            last_error["t"] = now
+            try:
+                await bot.send_message(
+                    ADMIN_ID,
+                    f"⚠️ Bot xatoligi:\n{type(event.exception).__name__}: {str(event.exception)[:350]}",
+                )
+            except Exception:
+                pass
+        return True
+
+    dp.errors.register(on_error)
+
     dp.update.outer_middleware(MaintenanceMiddleware())
     dp.message.outer_middleware(AccessMiddleware())
     dp.callback_query.outer_middleware(AccessMiddleware())
@@ -93,6 +114,11 @@ async def main():
     expiry_task = asyncio.create_task(ban_expiry_loop())  # noqa: F841 (havola saqlanadi)
 
     await bot.delete_webhook(drop_pending_updates=True)
+    if ADMIN_ID:
+        try:
+            await bot.send_message(ADMIN_ID, "✅ Bot ishga tushdi (v7). 💰 Hisob va 🧰 Vositalar ulangan.")
+        except Exception:
+            logging.warning("Adminga ishga tushish xabarini yuborib bo'lmadi")
     logging.info("Bot ishga tushdi va ulanishni kutmoqda...")
     await dp.start_polling(bot)
 

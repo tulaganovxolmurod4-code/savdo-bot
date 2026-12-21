@@ -133,6 +133,7 @@ def panel_kb(viewer_id):
         b.button(text="📍 Joylashuvlar", callback_data="adm:locs:0")
         b.button(text="👮 Adminlar", callback_data="adm:admins")
         b.button(text="💰 Hisob", callback_data="mny:home")
+        b.button(text="🧰 Vositalar", callback_data="tl:home")
     b.button(text="🔄 Yangilash", callback_data="adm:home")
     b.adjust(2)
     return b.as_markup()

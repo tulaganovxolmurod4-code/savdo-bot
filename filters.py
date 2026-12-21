@@ -52,6 +52,23 @@ PROFANITY_PATTERNS = [
     re.compile(r"\bсук[аиу]\b", re.I),
 ]
 
+# Admin bot ichidan qo'shgan so'zlar (bazadan yuklanadi, tools_db.reload_words chaqiradi)
+_CUSTOM = []
+
+
+def set_custom_words(words):
+    """Qisqa so'zlar alohida so'z sifatida, uzunlari esa matn ichida qidiriladi."""
+    global _CUSTOM
+    patterns = []
+    for w in words:
+        w = _normalize(w)
+        if len(w) < 5:
+            patterns.append(re.compile(r"(?<![\w'])" + re.escape(w) + r"(?![\w'])"))
+        else:
+            patterns.append(re.compile(re.escape(w)))
+    _CUSTOM = patterns
+
+
 REJECT_TEXT = {
     "link": (
         "❌ E'londa havola yoki @username yozish mumkin emas.\n"
@@ -62,6 +79,7 @@ REJECT_TEXT = {
     "fake": "❌ Soxta hujjat, pul va shunga o'xshash narsalarni e'lon qilish taqiqlangan.\nBoshqa matn kiriting.",
     "adult": "❌ Bunday mazmundagi e'lonlar taqiqlangan.\nBoshqa matn kiriting.",
     "profanity": "❌ E'londa so'kinish va uyatsiz so'zlar ishlatish mumkin emas.\nMatnni o'zgartirib yozing.",
+    "custom": "❌ E'londa taqiqlangan so'z ishlatilgan.\nMatnni o'zgartirib yozing.",
     "ai": (
         "❌ E'lon matni qoidalarga mos kelmaydi (taqiqlangan yoki haqoratli mazmun).\n"
         "Matnni o'zgartirib qayta yozing."
@@ -99,6 +117,10 @@ def check_text(text):
     for pattern in PROFANITY_PATTERNS:
         if pattern.search(norm):
             return "profanity"
+
+    for pattern in _CUSTOM:
+        if pattern.search(norm):
+            return "custom"
 
     for kind, words in BANNED.items():
         for word in words:

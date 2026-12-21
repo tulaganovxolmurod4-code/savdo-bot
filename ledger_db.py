@@ -23,7 +23,7 @@ def init_ledger():
                );""",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_ref ON ledger (ref_request_id) "
             "WHERE ref_request_id IS NOT NULL AND kind = 'in';",
-            "CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT);",
+            "CREATE TABLE IF NOT EXISTS bot_flags (key TEXT PRIMARY KEY, value TEXT);",
             "ALTER TABLE top_requests ADD COLUMN IF NOT EXISTS ai_verdict TEXT;",
             "ALTER TABLE top_requests ADD COLUMN IF NOT EXISTS ai_note TEXT;",
             "ALTER TABLE top_requests ADD COLUMN IF NOT EXISTS ai_tamper INT;",
@@ -68,13 +68,13 @@ def _run(sql, params=(), mode="none"):
 # ---------------- Sozlamalar ----------------
 
 def get_setting(key, default=""):
-    row = _run("SELECT value FROM app_settings WHERE key = %s;", (key,), "one")
+    row = _run("SELECT value FROM bot_flags WHERE key = %s;", (key,), "one")
     return row[0] if row and row[0] is not None else default
 
 
 def set_setting(key, value):
     _run(
-        "INSERT INTO app_settings (key, value) VALUES (%s, %s) "
+        "INSERT INTO bot_flags (key, value) VALUES (%s, %s) "
         "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;",
         (key, str(value)),
     )

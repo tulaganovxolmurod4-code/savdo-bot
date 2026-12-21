@@ -15,8 +15,9 @@ from moderation_ai import ai_flagged
 from ai_listing import generate_listing
 from handlers.add_ad import (
     ads_in_last_24h, limit_text, DAILY_LIMIT, validate_text,
-    notify_banned_photo, cancel_only_kb,
+    notify_banned_photo, cancel_only_kb, do_confirm,
 )
+from tools_db import log_event
 
 router = Router()
 
@@ -147,6 +148,7 @@ async def got_photo(message: types.Message, state: FSMContext):
         )
         return
 
+    await log_event("ai_ad_generated", uid)
     user = get_user(uid)
     await state.update_data(
         category=result["category"], subcategory=result["subcategory"],
@@ -173,6 +175,12 @@ async def got_price(message: types.Message, state: FSMContext):
     await state.update_data(price=price)
     await message.answer("Mana, tayyor e'lon 👇", reply_markup=types.ReplyKeyboardRemove())
     await send_preview(message, state)
+
+
+@router.callback_query(AIAd.confirm, F.data.in_({"confirm_ad", "confirm_top"}))
+async def ai_confirm(call: types.CallbackQuery, state: FSMContext):
+    await log_event("ai_ad_confirmed", call.from_user.id)
+    await do_confirm(call, state, with_top=(call.data == "confirm_top"))
 
 
 @router.callback_query(F.data == "ai_regen")

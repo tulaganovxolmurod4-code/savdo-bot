@@ -15,6 +15,7 @@ from image_check import check_photo
 from admins import notify_ids
 from settings import IMAGE_MAX_ATTEMPTS
 from handlers.top import package_kb, package_text
+from tools_db import log_event
 
 router = Router()
 
@@ -102,6 +103,7 @@ async def validate_text(message, max_len, use_ai=False):
 async def notify_banned_photo(message, photo_id, seen):
     """Taqiqlangan mazmunli rasm yuklashga urinish: adminlarga rasm bilan xabar (daqiqada bir marta)."""
     user = message.from_user
+    await log_event("photo_banned", user.id)
     now = time.monotonic()
     last = _last_alert.get(user.id)
     if last is not None and now - last < 60:
@@ -408,6 +410,7 @@ async def process_photo(message: types.Message, state: FSMContext):
         await notify_banned_photo(message, message.photo[-1].file_id, seen)
         return
     if verdict == "mismatch":
+        await log_event("photo_mismatch", message.from_user.id)
         fails = int(data.get("img_fails") or 0) + 1
         if fails < IMAGE_MAX_ATTEMPTS:
             await state.update_data(img_fails=fails)
